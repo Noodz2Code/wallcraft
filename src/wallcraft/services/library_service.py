@@ -7,7 +7,8 @@ import os
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QRunnable, QThreadPool, QTimer, Signal
 
-from ..library import MediaItem, classify, norm, scan
+from ..config import Section
+from ..library import MediaItem, classify, is_inside, norm, scan
 from .config_store import ConfigStore
 
 log = logging.getLogger(__name__)
@@ -125,26 +126,22 @@ class LibraryService(QObject):
                 files.add(key)
                 added += 1
         if added:
-            self._store.mark_dirty("library")
+            self._store.mark_dirty(Section.LIBRARY)
             self.rescan()
         return added
 
     def remove_folder(self, folder: str) -> None:
         key = norm(folder)
         self.cfg.library_folders = [f for f in self.cfg.library_folders if norm(f) != key]
-        self._store.mark_dirty("library")
+        self._store.mark_dirty(Section.LIBRARY)
         self.rescan()
 
     def remove_items(self, paths: list[str]) -> None:
         keys = {norm(p) for p in paths}
         cfg = self.cfg
         cfg.library_files = [f for f in cfg.library_files if norm(f) not in keys]
-        folder_keys = [norm(f) for f in cfg.library_folders]
-        for p in paths:
-            k = norm(p)
-            if any(k.startswith(fk.rstrip("\\/") + os.sep) for fk in folder_keys):
-                cfg.library_excluded.append(p)
-        self._store.mark_dirty("library")
+        cfg.library_excluded += [p for p in paths if any(is_inside(p, f) for f in cfg.library_folders)]
+        self._store.mark_dirty(Section.LIBRARY)
         self.rescan()
 
     # Favourites --------------------------------------------------------------- #
@@ -160,5 +157,5 @@ class LibraryService(QObject):
             favs.append(path)
         self.cfg.favorites = favs
         self._fav_keys = None
-        self._store.mark_dirty("favorites")
+        self._store.mark_dirty(Section.FAVORITES)
         self.changed.emit()

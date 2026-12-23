@@ -14,7 +14,7 @@ pytest.importorskip("PySide6")
 
 from wallcraft.config import FitMode, RuleAction  # noqa: E402
 from wallcraft.library import Kind, MediaItem  # noqa: E402
-from wallcraft.live.mpv import build_args, option_name, supported_options  # noqa: E402
+from wallcraft.live.command import build_args, option_name, supported_options  # noqa: E402
 
 FAKE = Path(__file__).with_name("fake_mpv.py")
 needs_unix = pytest.mark.skipif(sys.platform == "win32", reason="fake mpv uses a Unix socket")
@@ -53,10 +53,9 @@ def test_build_args_draw_into_our_window():
 
 
 def test_mpvpaper_args():
-    from wallcraft.live.mpv import mpvpaper_args
+    from wallcraft.live.command import mpvpaper_args
 
-    args = mpvpaper_args("/v/a b.mp4", "/tmp/s.sock", FitMode.FILL, muted=False, volume=30, output="DP-1",
-                         supported=frozenset())
+    args = mpvpaper_args("/v/a b.mp4", "/tmp/s.sock", FitMode.FILL, muted=False, volume=30, output="DP-1")
     assert args[0] == "-o" and args[2:] == ["DP-1", "/v/a b.mp4"]
     opts = args[1].split()
     assert "input-ipc-server=/tmp/s.sock" in opts and "loop-file=inf" in opts and "panscan=1.0" in opts

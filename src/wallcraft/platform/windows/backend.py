@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import os
 import subprocess
 
 from ...config import FitMode
-from ...library import NATIVE_IMAGE_EXTS
-from ...paths import converted_dir
+from ...library import IMAGE_EXTS
 from ...rules import SystemState
 from ..base import Backend, Monitor
+from ..images import prepare_image
 from . import autostart, desktop, jobs, system, theme, wallpaper, win32
 
 log = logging.getLogger(__name__)
+
+NATIVE_EXTS = IMAGE_EXTS  # Explorer renders all of these; anything else (e.g. WebP) is converted to PNG
 
 
 class WindowsBackend(Backend):
@@ -44,25 +45,8 @@ class WindowsBackend(Backend):
         return monitors
 
     # Static wallpaper ----------------------------------------------------- #
-    def _prepare(self, path: str) -> str:
-        path = os.path.abspath(path)
-        if os.path.splitext(path)[1].lower() in NATIVE_IMAGE_EXTS:
-            return path
-        # Convert formats Explorer can't render (e.g. WebP) to PNG once and cache.
-        from PySide6.QtGui import QImage
-
-        st = os.stat(path)
-        key = hashlib.sha1(f"{path}|{st.st_mtime}|{st.st_size}".encode()).hexdigest()
-        out = converted_dir() / f"{key}.png"
-        if not out.exists():
-            out.parent.mkdir(parents=True, exist_ok=True)
-            img = QImage(path)
-            if img.isNull() or not img.save(str(out), "PNG"):
-                raise OSError(f"Could not convert {path} for use as a wallpaper")
-        return str(out)
-
     def set_static_wallpaper(self, path: str, fit: FitMode, monitor_id: str | None = None) -> None:
-        wallpaper.set_wallpaper(self._prepare(path), fit, monitor_id)
+        wallpaper.set_wallpaper(prepare_image(path, NATIVE_EXTS), fit, monitor_id)
 
     def current_static_wallpaper(self, monitor_id: str | None = None) -> str | None:
         return wallpaper.get_wallpaper(monitor_id)

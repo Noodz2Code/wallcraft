@@ -5,9 +5,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QSlider, QSpinBox
+from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QSlider, QSpinBox
 
-from ...config import RuleAction
+from ...config import RuleAction, Section
+from ...rules import SystemState
+from ..forms import EnumCombo, signals_blocked
 from ..widgets import Card, Page, button, label
 
 if TYPE_CHECKING:
@@ -23,13 +25,40 @@ RULES = (
 )
 
 
+def describe_state(s: SystemState) -> str:
+    """Power source and anything that affects the rules, e.g. "Plugged in (80%) · screen locked"."""
+    if s.has_battery:
+        charge = f"{s.battery_percent}%" if s.battery_percent is not None else "unknown"
+        parts = [f"On battery ({charge})" if s.on_battery else f"Plugged in ({charge})"]
+        if s.battery_saver:
+            parts.append("battery saver on")
+    else:
+        parts = ["Plugged in (no battery)"]
+    if s.fullscreen_monitors:
+        parts.append("fullscreen app open")
+    if s.maximized_monitors:
+        parts.append("maximized window open")
+    if s.session_locked:
+        parts.append("screen locked")
+    return " · ".join(parts)
+
+
 class PerformancePage(Page):
     def __init__(self, ctx: AppContext) -> None:
         super().__init__("Performance", "Live wallpapers use the GPU's video decoder. These rules pause or "
                                         "stop them when they'd waste power or nobody can see them.")
         self._ctx = ctx
+        for card in (self._status_card(), self._rules_card(), self._sound_card(), self._advanced_card()):
+            self.content.addWidget(card)
+        self.content.addStretch(1)
 
-        # Status ------------------------------------------------------------------- #
+        ctx.controller.systemStateChanged.connect(self._update_status)
+        ctx.controller.liveStatusChanged.connect(self._update_status)
+        ctx.store.changed.connect(lambda s: self._load() if s == Section.ALL else None)
+        self._load()
+        self._update_status()
+
+    def _status_card(self) -> Card:
         status = Card("Status")
         self._live = label("", wrap=True)
         self._power = label("", "muted", wrap=True)
@@ -42,15 +71,15 @@ class PerformancePage(Page):
         row.addWidget(self._pause)
         row.addStretch(1)
         status.body.addLayout(row)
-        self.content.addWidget(status)
+        return status
 
-        # Rules ---------------------------------------------------------------------- #
+    def _rules_card(self) -> Card:
         rules = Card("Rules", "When several rules match, the strongest action wins.")
         grid = QGridLayout()
         grid.setHorizontalSpacing(16)
         grid.setVerticalSpacing(10)
         grid.setColumnStretch(2, 1)
-        self._combos: dict[str, QComboBox] = {}
+        self._combos: dict[str, EnumCombo[RuleAction]] = {}
         for r, (attr, text, hint) in enumerate(RULES):
             name_box = QHBoxLayout()
             name_box.setSpacing(8)
@@ -64,9 +93,7 @@ class PerformancePage(Page):
                 name_box.addWidget(self._threshold)
             name_box.addStretch(1)
             grid.addLayout(name_box, r, 0)
-            combo = QComboBox()
-            for action in RuleAction:
-                combo.addItem(action.label, action)
+            combo = EnumCombo(RuleAction)
             combo.setMinimumWidth(200)
             combo.currentIndexChanged.connect(self._save)
             self._combos[attr] = combo
@@ -77,9 +104,9 @@ class PerformancePage(Page):
         rules.body.addWidget(label("“Pause” freezes the current frame and frees the decoder. “Stop” unloads the "
                                    "video and shows its still image, which saves the most memory.",
                                    "small", wrap=True))
-        self.content.addWidget(rules)
+        return rules
 
-        # Playback ------------------------------------------------------------------- #
+    def _sound_card(self) -> Card:
         playback = Card("Sound")
         self._mute = QCheckBox("Mute live wallpapers")
         self._mute.toggled.connect(self._save)
@@ -96,8 +123,9 @@ class PerformancePage(Page):
         row.addStretch(1)
         playback.body.addLayout(row)
         playback.body.addWidget(label("With several displays, only one plays sound.", "small"))
-        self.content.addWidget(playback)
+        return playback
 
+    def _advanced_card(self) -> Card:
         adv = Card("Advanced")
         row = QHBoxLayout()
         row.addWidget(label("Check system state every"))
@@ -108,44 +136,37 @@ class PerformancePage(Page):
         row.addWidget(self._poll)
         row.addStretch(1)
         adv.body.addLayout(row)
-        self.content.addWidget(adv)
-        self.content.addStretch(1)
-
-        ctx.controller.systemStateChanged.connect(self._update_status)
-        ctx.controller.liveStatusChanged.connect(self._update_status)
-        ctx.store.changed.connect(lambda s: self._load() if s == "" else None)
-        self._load()
-        self._update_status()
+        return adv
 
     def _widgets(self):
         return (*self._combos.values(), self._threshold, self._mute, self._volume, self._poll)
 
     def _load(self) -> None:
         p = self._ctx.store.config.performance
-        for w in self._widgets():
-            w.blockSignals(True)
-        for attr, combo in self._combos.items():
-            combo.setCurrentIndex(combo.findData(getattr(p, attr)))
-        self._threshold.setValue(p.low_battery_percent)
-        self._mute.setChecked(p.muted)
-        self._volume.setValue(p.volume)
-        self._volume_label.setText(f"{p.volume}%")
-        self._volume.setEnabled(not p.muted)
-        self._poll.setValue(p.poll_seconds)
-        for w in self._widgets():
-            w.blockSignals(False)
+        with signals_blocked(*self._widgets()):
+            for attr, combo in self._combos.items():
+                combo.select(getattr(p, attr))
+            self._threshold.setValue(p.low_battery_percent)
+            self._mute.setChecked(p.muted)
+            self._volume.setValue(p.volume)
+            self._poll.setValue(p.poll_seconds)
+        self._sync_volume()
 
     def _save(self) -> None:
         p = self._ctx.store.config.performance
         for attr, combo in self._combos.items():
-            setattr(p, attr, combo.currentData())
+            setattr(p, attr, combo.member())
         p.low_battery_percent = self._threshold.value()
         p.muted = self._mute.isChecked()
         p.volume = self._volume.value()
         p.poll_seconds = self._poll.value()
+        self._sync_volume()
+        self._ctx.store.mark_dirty(Section.PERFORMANCE)
+
+    def _sync_volume(self) -> None:
+        p = self._ctx.store.config.performance
         self._volume_label.setText(f"{p.volume}%")
         self._volume.setEnabled(not p.muted)
-        self._ctx.store.mark_dirty("performance")
 
     def _toggle_pause(self, checked: bool) -> None:
         if checked != self._ctx.controller.user_paused:
@@ -154,23 +175,7 @@ class PerformancePage(Page):
     def _update_status(self) -> None:
         c = self._ctx.controller
         self._live.setText(c.live_status())
-        s = c.system_state
-        if s.has_battery:
-            pct = f"{s.battery_percent}%" if s.battery_percent is not None else "unknown"
-            power = f"On battery ({pct})" if s.on_battery else f"Plugged in ({pct})"
-            if s.battery_saver:
-                power += " · battery saver on"
-        else:
-            power = "Plugged in (no battery)"
-        extras = []
-        if s.fullscreen_monitors:
-            extras.append("fullscreen app open")
-        if s.maximized_monitors:
-            extras.append("maximized window open")
-        if s.session_locked:
-            extras.append("screen locked")
-        self._power.setText(power + ("" if not extras else " · " + " · ".join(extras)))
-        self._pause.blockSignals(True)
-        self._pause.setChecked(c.user_paused)
+        self._power.setText(describe_state(c.system_state))
+        with signals_blocked(self._pause):
+            self._pause.setChecked(c.user_paused)
         self._pause.setText("Resume live wallpapers" if c.user_paused else "Pause live wallpapers")
-        self._pause.blockSignals(False)

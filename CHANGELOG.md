@@ -4,6 +4,19 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.7] - 2026-12-23
+
+### Fixed
+- Choosing a mode in the sidebar (Slideshow, Time of day, Follow system theme) did nothing until Wallcraft was
+  restarted. The Fit, performance rule, time-of-day trigger and appearance menus had the same problem, and
+  changing a performance rule could stop the rules from working until a restart.
+- A folder in a slideshow playlist also included folders whose name starts the same way (`nature` also played
+  `nature2`).
+
+### Changed
+- Internal cleanup with no other change in behaviour: the engine, players, platform code and settings pages are
+  split into smaller modules, and code that existed in several copies is now shared.
+
 ## [0.1.6] - 2026-11-16
 
 ### Added

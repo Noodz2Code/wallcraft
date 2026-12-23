@@ -41,7 +41,8 @@ def test_desktop_host_is_found():
 
 
 def test_autostart_command_is_quoted():
+    from wallcraft.platform.launch import AUTOSTART_FLAG
     from wallcraft.platform.windows import autostart
 
     cmd = autostart.launch_command()
-    assert cmd.startswith('"') and autostart.AUTOSTART_FLAG in cmd
+    assert cmd.startswith('"') and AUTOSTART_FLAG in cmd

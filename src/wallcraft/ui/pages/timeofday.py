@@ -21,11 +21,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...config import Mode, ScheduleSlot, TriggerKind, default_slots
+from ...config import Mode, ScheduleSlot, Section, TriggerKind, default_slots
 from ...locations import CITIES
 from ...schedule import effective_location, resolve, trigger_time
 from ...solar import solar_times
-from .. import style
+from .. import icons
+from ..forms import EnumCombo, signals_blocked
 from ..picker import pick_wallpaper
 from ..widgets import Card, ModeBanner, Page, ThumbLabel, button, icon_button, label, separator
 
@@ -45,10 +46,8 @@ class SlotRow(QFrame):
         lay.setContentsMargins(0, 6, 0, 6)
         lay.setSpacing(10)
 
-        self.trigger = QComboBox()
-        for kind in TriggerKind:
-            self.trigger.addItem(kind.label, kind)
-        self.trigger.setCurrentIndex(self.trigger.findData(slot.trigger))
+        self.trigger = EnumCombo(TriggerKind)
+        self.trigger.select(slot.trigger)
         self.trigger.setFixedWidth(130)
         lay.addWidget(self.trigger)
 
@@ -62,7 +61,6 @@ class SlotRow(QFrame):
         self.offset.setRange(-720, 720)
         self.offset.setSingleStep(15)
         self.offset.setSuffix(" min")
-        self.offset.setPrefix("")
         self.offset.setValue(slot.offset_minutes)
         self.offset.setToolTip("Minutes before (−) or after (+) the sun event")
         self.when.addWidget(self.time_edit)
@@ -94,7 +92,7 @@ class SlotRow(QFrame):
         self.when.setCurrentIndex(0 if self.slot.trigger is TriggerKind.TIME else 1)
 
     def _changed(self) -> None:
-        self.slot.trigger = self.trigger.currentData()
+        self.slot.trigger = self.trigger.member()
         self.slot.time = self.time_edit.time().toString("HH:mm")
         self.slot.offset_minutes = self.offset.value()
         self._sync_stack()
@@ -118,7 +116,23 @@ class TimeOfDayPage(Page):
         self.content.addWidget(ModeBanner(ctx, Mode.TIME_OF_DAY,
                                           "Time of day mode is off. Turn it on to switch wallpapers on this schedule."))
 
-        # Location -------------------------------------------------------------- #
+        self.content.addWidget(self._location_card())
+        self.content.addWidget(self._schedule_card())
+        self.content.addStretch(1)
+
+        self._exact.toggled.connect(self._location_changed)
+        self._lat.valueChanged.connect(self._location_changed)
+        self._lon.valueChanged.connect(self._location_changed)
+        self._city.currentIndexChanged.connect(self._city_chosen)
+        ctx.store.changed.connect(lambda s: self._load() if s in (Section.TIME_OF_DAY, Section.ALL) else None)
+        ctx.controller.wallpaperChanged.connect(self._update_times)
+        self._timer = QTimer(self)
+        self._timer.setInterval(30_000)
+        self._timer.timeout.connect(self._update_times)
+        self._timer.start()
+        self._load()
+
+    def _location_card(self) -> Card:
         loc = Card("Location", "Used for sun-based times here and for automatic theme switching.")
         self._exact = QCheckBox("Use a specific location")
         loc.body.addWidget(self._exact)
@@ -149,9 +163,9 @@ class TimeOfDayPage(Page):
         loc.body.addWidget(self._loc_fields)
         self._sun_info = label("", "muted", wrap=True)
         loc.body.addWidget(self._sun_info)
-        self.content.addWidget(loc)
+        return loc
 
-        # Schedule -------------------------------------------------------------- #
+    def _schedule_card(self) -> Card:
         sched = Card("Schedule", "Each wallpaper stays until the next time in the list. "
                                  "Times without a wallpaper are skipped.")
         presets = QHBoxLayout()
@@ -176,23 +190,10 @@ class TimeOfDayPage(Page):
         self._rows_box = QVBoxLayout()
         self._rows_box.setSpacing(0)
         sched.body.addLayout(self._rows_box)
-        add = button("Add time", icon=style.icon("plus"))
+        add = button("Add time", icon=icons.icon("plus"))
         add.clicked.connect(self._add_slot)
         sched.body.addWidget(add, 0, Qt.AlignmentFlag.AlignLeft)
-        self.content.addWidget(sched)
-        self.content.addStretch(1)
-
-        self._exact.toggled.connect(self._location_changed)
-        self._lat.valueChanged.connect(self._location_changed)
-        self._lon.valueChanged.connect(self._location_changed)
-        self._city.currentIndexChanged.connect(self._city_chosen)
-        ctx.store.changed.connect(lambda s: self._load() if s in ("time_of_day", "") else None)
-        ctx.controller.wallpaperChanged.connect(self._update_times)
-        self._timer = QTimer(self)
-        self._timer.setInterval(30_000)
-        self._timer.timeout.connect(self._update_times)
-        self._timer.start()
-        self._load()
+        return sched
 
     @property
     def cfg(self):
@@ -201,17 +202,14 @@ class TimeOfDayPage(Page):
     # Loading ---------------------------------------------------------------- #
     def _load(self) -> None:
         cfg = self.cfg
-        for w in (self._exact, self._lat, self._lon, self._city):
-            w.blockSignals(True)
         exact = cfg.latitude is not None and cfg.longitude is not None
-        self._exact.setChecked(exact)
         loc = effective_location(cfg.latitude, cfg.longitude)
-        self._lat.setValue(loc.latitude)
-        self._lon.setValue(loc.longitude)
-        idx = self._city.findText(cfg.location_name) if cfg.location_name else 0
-        self._city.setCurrentIndex(max(0, idx))
-        for w in (self._exact, self._lat, self._lon, self._city):
-            w.blockSignals(False)
+        city = self._city.findText(cfg.location_name) if cfg.location_name else 0
+        with signals_blocked(self._exact, self._lat, self._lon, self._city):
+            self._exact.setChecked(exact)
+            self._lat.setValue(loc.latitude)
+            self._lon.setValue(loc.longitude)
+            self._city.setCurrentIndex(max(0, city))
         self._loc_fields.setEnabled(exact)
         self._rebuild_rows()
 
@@ -231,12 +229,9 @@ class TimeOfDayPage(Page):
         data = self._city.currentData()
         if data is None:
             return
-        for w in (self._lat, self._lon):
-            w.blockSignals(True)
-        self._lat.setValue(data[0])
-        self._lon.setValue(data[1])
-        for w in (self._lat, self._lon):
-            w.blockSignals(False)
+        with signals_blocked(self._lat, self._lon):
+            self._lat.setValue(data[0])
+            self._lon.setValue(data[1])
         self.cfg.location_name = self._city.currentText()
         self._location_changed(from_city=True)
 
@@ -249,28 +244,27 @@ class TimeOfDayPage(Page):
             cfg.longitude = self._lon.value()
             if not from_city:
                 cfg.location_name = ""
-                self._city.blockSignals(True)
-                self._city.setCurrentIndex(0)
-                self._city.blockSignals(False)
+                with signals_blocked(self._city):
+                    self._city.setCurrentIndex(0)
         else:
             cfg.latitude = cfg.longitude = None
-        self.ctx.store.mark_dirty("tod-location")
+        self.ctx.store.mark_dirty(Section.TOD_LOCATION)
         self._update_times()
 
     # Slots ---------------------------------------------------------------------- #
     def slots_edited(self) -> None:
-        self.ctx.store.mark_dirty("tod-slots")
+        self.ctx.store.mark_dirty(Section.TOD_SLOTS)
         self._update_times()
 
     def remove_slot(self, index: int) -> None:
         if 0 <= index < len(self.cfg.slots):
             del self.cfg.slots[index]
-            self.ctx.store.mark_dirty("tod-slots")
+            self.ctx.store.mark_dirty(Section.TOD_SLOTS)
             self._rebuild_rows()
 
     def _add_slot(self) -> None:
         self.cfg.slots.append(ScheduleSlot(TriggerKind.TIME, time="12:00"))
-        self.ctx.store.mark_dirty("tod-slots")
+        self.ctx.store.mark_dirty(Section.TOD_SLOTS)
         self._rebuild_rows()
 
     def _apply_preset(self, slots: list[ScheduleSlot]) -> None:
@@ -279,7 +273,7 @@ class TimeOfDayPage(Page):
         for slot, wp in zip(slots, old, strict=False):
             slot.wallpaper = wp
         self.cfg.slots = slots
-        self.ctx.store.mark_dirty("tod-slots")
+        self.ctx.store.mark_dirty(Section.TOD_SLOTS)
         self._rebuild_rows()
 
     def _preset_day_night(self) -> None:

@@ -24,6 +24,18 @@ DOWNLOAD_LABELS = {
     "macos-arm64": "Download for Mac",
     "macos-intel": "Download for Mac",
 }
+INSTALL_HINTS = {
+    "installer": "Run the downloaded installer; it updates Wallcraft in place and keeps your settings.",
+    "portable": "Replace your old Wallcraft exe with the downloaded one. Your settings are kept.",
+    "zip": "Unpack the zip over your current Wallcraft folder. Your settings are kept.",
+    "appimage": "Replace your old AppImage with the downloaded one and make it executable. "
+                "Your settings are kept.",
+    "linux-tar": "Unpack the archive over your current Wallcraft folder. Your settings are kept.",
+    "macos-arm64": "Open the downloaded disk image and drag Wallcraft to Applications, replacing the "
+                   "old version. Your settings are kept.",
+    "macos-intel": "Open the downloaded disk image and drag Wallcraft to Applications, replacing the "
+                   "old version. Your settings are kept.",
+}
 
 
 class UpdateDialog(QDialog):
@@ -44,18 +56,7 @@ class UpdateDialog(QDialog):
         notes.setOpenExternalLinks(True)
         notes.setMarkdown(release.notes or "No release notes were published for this version.")
         lay.addWidget(notes, 1)
-        hint = {
-            "installer": "Run the downloaded installer; it updates Wallcraft in place and keeps your settings.",
-            "portable": "Replace your old Wallcraft exe with the downloaded one. Your settings are kept.",
-            "zip": "Unpack the zip over your current Wallcraft folder. Your settings are kept.",
-            "appimage": "Replace your old AppImage with the downloaded one and make it executable. "
-                        "Your settings are kept.",
-            "linux-tar": "Unpack the archive over your current Wallcraft folder. Your settings are kept.",
-            "macos-arm64": "Open the downloaded disk image and drag Wallcraft to Applications, replacing the "
-                           "old version. Your settings are kept.",
-            "macos-intel": "Open the downloaded disk image and drag Wallcraft to Applications, replacing the "
-                           "old version. Your settings are kept.",
-        }.get(kind, "You're running from source: update with git pull.")
+        hint = INSTALL_HINTS.get(kind, "You're running from source: update with git pull.")
         lay.addWidget(label(hint, "small", wrap=True))
 
         row = QHBoxLayout()

@@ -8,16 +8,17 @@ from PySide6.QtCore import QTime
 from PySide6.QtWidgets import (
     QButtonGroup,
     QCheckBox,
-    QComboBox,
     QHBoxLayout,
     QRadioButton,
     QTimeEdit,
     QWidget,
 )
 
-from ...config import Appearance, Mode, ThemeSchedule
+from ...config import Appearance, Mode, Section, ThemeSchedule
 from ...osinfo import IS_WINDOWS, SYSTEM_NAME
-from ..widgets import Card, ModeBanner, Page, WallpaperSlot, button, label
+from ..forms import EnumCombo, signals_blocked
+from ..wallpaper_slot import WallpaperSlot
+from ..widgets import Card, ModeBanner, Page, button, label
 
 if TYPE_CHECKING:
     from ..context import AppContext
@@ -33,23 +34,36 @@ class ThemePage(Page):
             "Follow-theme mode is off. Turn it on to swap wallpapers whenever the system changes between "
             "light and dark."))
 
-        # Wallpapers ------------------------------------------------------------------ #
+        for card in (self._wallpapers_card(), self._auto_switch_card(), self._appearance_card()):
+            self.content.addWidget(card)
+        self.content.addStretch(1)
+
+        for w in (self._auto, self._sun, self._custom, self._apps, self._system):
+            w.toggled.connect(self._save)
+        self._light_time.timeChanged.connect(self._save)
+        self._dark_time.timeChanged.connect(self._save)
+        self._appearance.currentIndexChanged.connect(self._save)
+        ctx.store.changed.connect(lambda s: self._load() if s in (Section.THEME, Section.ALL) else None)
+        ctx.controller.osThemeChanged.connect(lambda _t: self._update_os_state())
+        self._load()
+
+    def _wallpapers_card(self) -> Card:
         walls = Card("Wallpapers")
         self._os_state = label("", "muted")
         walls.body.addWidget(self._os_state)
         row = QHBoxLayout()
         row.setSpacing(28)
-        self._light = WallpaperSlot(ctx, "Light mode")
-        self._dark = WallpaperSlot(ctx, "Dark mode")
+        self._light = WallpaperSlot(self._ctx, "Light mode")
+        self._dark = WallpaperSlot(self._ctx, "Dark mode")
         self._light.changed.connect(lambda p: self._set_wallpaper("light", p))
         self._dark.changed.connect(lambda p: self._set_wallpaper("dark", p))
         row.addWidget(self._light)
         row.addWidget(self._dark)
         row.addStretch(1)
         walls.body.addLayout(row)
-        self.content.addWidget(walls)
+        return walls
 
-        # Auto switch -------------------------------------------------------------------- #
+    def _auto_switch_card(self) -> Card:
         auto = Card("Switch the system theme automatically",
                     "Wallcraft switches only at the scheduled times, so you can still change the theme by "
                     "hand in between.")
@@ -88,39 +102,26 @@ class ThemePage(Page):
         auto.body.addWidget(apply_box)
         now_row = QHBoxLayout()
         to_light = button("Switch to light now")
-        to_light.clicked.connect(lambda: ctx.controller.set_os_theme("light"))
+        to_light.clicked.connect(lambda: self._ctx.controller.set_os_theme("light"))
         to_dark = button("Switch to dark now")
-        to_dark.clicked.connect(lambda: ctx.controller.set_os_theme("dark"))
+        to_dark.clicked.connect(lambda: self._ctx.controller.set_os_theme("dark"))
         now_row.addWidget(to_light)
         now_row.addWidget(to_dark)
         now_row.addStretch(1)
         auto.body.addLayout(now_row)
-        if not ctx.backend.supports_os_theme_write:
+        if not self._ctx.backend.supports_os_theme_write:
             auto.setEnabled(False)
             auto.body.addWidget(label("Not available on this platform.", "muted"))
-        self.content.addWidget(auto)
+        return auto
 
-        # App appearance ------------------------------------------------------------------- #
+    def _appearance_card(self) -> Card:
         appearance = Card("Wallcraft appearance")
         row = QHBoxLayout()
-        self._appearance = QComboBox()
-        for value, text in ((Appearance.SYSTEM, "Match system"), (Appearance.LIGHT, "Light"),
-                            (Appearance.DARK, "Dark")):
-            self._appearance.addItem(text, value)
+        self._appearance = EnumCombo(Appearance)
         row.addWidget(self._appearance)
         row.addStretch(1)
         appearance.body.addLayout(row)
-        self.content.addWidget(appearance)
-        self.content.addStretch(1)
-
-        for w in (self._auto, self._sun, self._custom, self._apps, self._system):
-            w.toggled.connect(self._save)
-        self._light_time.timeChanged.connect(self._save)
-        self._dark_time.timeChanged.connect(self._save)
-        self._appearance.currentIndexChanged.connect(self._save)
-        ctx.store.changed.connect(lambda s: self._load() if s in ("theme", "") else None)
-        ctx.controller.osThemeChanged.connect(lambda _t: self._update_os_state())
-        self._load()
+        return appearance
 
     @property
     def cfg(self):
@@ -132,20 +133,17 @@ class ThemePage(Page):
 
     def _load(self) -> None:
         cfg = self.cfg
-        for w in self._widgets():
-            w.blockSignals(True)
         self._light.set_path(cfg.light_wallpaper)
         self._dark.set_path(cfg.dark_wallpaper)
-        self._auto.setChecked(cfg.auto_switch)
-        self._sun.setChecked(cfg.schedule is ThemeSchedule.SUN)
-        self._custom.setChecked(cfg.schedule is ThemeSchedule.CUSTOM)
-        self._light_time.setTime(QTime.fromString(cfg.light_time, "HH:mm"))
-        self._dark_time.setTime(QTime.fromString(cfg.dark_time, "HH:mm"))
-        self._apps.setChecked(cfg.switch_apps)
-        self._system.setChecked(cfg.switch_system)
-        self._appearance.setCurrentIndex(self._appearance.findData(cfg.appearance))
-        for w in self._widgets():
-            w.blockSignals(False)
+        with signals_blocked(*self._widgets()):
+            self._auto.setChecked(cfg.auto_switch)
+            self._sun.setChecked(cfg.schedule is ThemeSchedule.SUN)
+            self._custom.setChecked(cfg.schedule is ThemeSchedule.CUSTOM)
+            self._light_time.setTime(QTime.fromString(cfg.light_time, "HH:mm"))
+            self._dark_time.setTime(QTime.fromString(cfg.dark_time, "HH:mm"))
+            self._apps.setChecked(cfg.switch_apps)
+            self._system.setChecked(cfg.switch_system)
+            self._appearance.select(cfg.appearance)
         self._sync_enabled()
         self._update_os_state()
 
@@ -167,19 +165,19 @@ class ThemePage(Page):
         cfg.dark_time = self._dark_time.time().toString("HH:mm")
         cfg.switch_apps = self._apps.isChecked()
         cfg.switch_system = self._system.isChecked()
-        cfg.appearance = self._appearance.currentData()
+        cfg.appearance = self._appearance.member()
         if cfg.auto_switch and (not was_auto or before != (cfg.schedule, cfg.light_time, cfg.dark_time)):
             # Apply the schedule right away when it's turned on or changed.
             self._ctx.store.config.state.last_auto_theme = ""
         self._sync_enabled()
-        self._ctx.store.mark_dirty("theme-options")
+        self._ctx.store.mark_dirty(Section.THEME_OPTIONS)
 
     def _set_wallpaper(self, which: str, path: str) -> None:
         if which == "light":
             self.cfg.light_wallpaper = path
         else:
             self.cfg.dark_wallpaper = path
-        self._ctx.store.mark_dirty("theme-wallpapers")
+        self._ctx.store.mark_dirty(Section.THEME_WALLPAPERS)
         self._update_os_state()
 
     def _update_os_state(self) -> None:

@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING
 from PySide6.QtCore import QSize, Qt
 from PySide6.QtGui import QCloseEvent, QIcon, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
-    QComboBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -27,6 +26,7 @@ from ..config import Mode
 from ..library import file_tag
 from ..osinfo import SYSTEM_NAME
 from ..paths import resource
+from .forms import EnumCombo, signals_blocked
 from .pages.library import LibraryPage
 from .pages.performance import PerformancePage
 from .pages.settings import SettingsPage
@@ -109,11 +109,9 @@ class NowShowing(QFrame):
         lay.addWidget(self._static)
         lay.addSpacing(10)
         lay.addWidget(label("Mode", "small"))
-        self._mode = QComboBox()
+        self._mode = EnumCombo(Mode)
         self._mode.setAccessibleName("Mode")
-        for mode in Mode:
-            self._mode.addItem(mode.label, mode)
-        self._mode.currentIndexChanged.connect(lambda _i: ctx.controller.set_mode(self._mode.currentData()))
+        self._mode.currentIndexChanged.connect(lambda _i: ctx.controller.set_mode(self._mode.member()))
         lay.addWidget(self._mode)
 
         ctx.controller.wallpaperChanged.connect(self._update)
@@ -130,9 +128,8 @@ class NowShowing(QFrame):
         self._static.set_paths(paths(c.current_static), "Not set", f"{SYSTEM_NAME} keeps its own wallpaper")
         self._animated.set_paths(paths(c.current_live), "None")
         self._animated.set_status(c.live_status() if c.live.has_assignments else "")
-        self._mode.blockSignals(True)
-        self._mode.setCurrentIndex(self._mode.findData(self._ctx.store.config.mode))
-        self._mode.blockSignals(False)
+        with signals_blocked(self._mode):
+            self._mode.select(self._ctx.store.config.mode)
 
 
 class MainWindow(QMainWindow):
@@ -148,11 +145,26 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(980, 640)
         self.setAcceptDrops(True)
 
+        self._stack = QStackedWidget()
         central = QWidget()
         root = QHBoxLayout(central)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
+        root.addWidget(self._build_sidebar())
+        self._add_pages()
+        root.addWidget(self._stack, 1)
+        self.setCentralWidget(central)
 
+        ctx.controller.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
+        refresh = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
+        refresh.activated.connect(ctx.refresh_all)
+
+        if ctx.updates is not None:
+            ctx.updates.available.connect(self._on_update_available)
+            ctx.updates.up_to_date.connect(lambda _r, manual: manual and self._report_update())
+            ctx.updates.failed.connect(lambda _e, manual: manual and self._report_update())
+
+    def _build_sidebar(self) -> QFrame:
         sidebar = QFrame()
         sidebar.setObjectName("sidebar")
         sidebar.setFixedWidth(232)
@@ -161,7 +173,7 @@ class MainWindow(QMainWindow):
         side.setSpacing(6)
         brand = QHBoxLayout()
         logo = QLabel()
-        logo.setPixmap(QIcon(str(resource("icon.png"))).pixmap(28, 28))
+        logo.setPixmap(self.windowIcon().pixmap(28, 28))
         brand.addWidget(logo)
         brand.addWidget(label(APP_NAME, "appTitle"))
         brand.addStretch(1)
@@ -177,30 +189,19 @@ class MainWindow(QMainWindow):
         self._nav.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self._nav.setCursor(Qt.CursorShape.PointingHandCursor)
-        side.addWidget(self._nav, 1)
-        side.addWidget(NowShowing(ctx))
-        root.addWidget(sidebar)
-
-        self._stack = QStackedWidget()
         self._nav.setSpacing(1)
-        for title, cls in PAGES:
+        side.addWidget(self._nav, 1)
+        side.addWidget(NowShowing(self._ctx))
+        return sidebar
+
+    def _add_pages(self) -> None:
+        for title, page in PAGES:
             item = QListWidgetItem(title)
             item.setSizeHint(QSize(0, 36))
             self._nav.addItem(item)
-            self._stack.addWidget(cls(ctx))
+            self._stack.addWidget(page(self._ctx))
         self._nav.currentRowChanged.connect(self._stack.setCurrentIndex)
         self._nav.setCurrentRow(0)
-        root.addWidget(self._stack, 1)
-        self.setCentralWidget(central)
-
-        ctx.controller.message.connect(lambda text: self.statusBar().showMessage(text, 6000))
-        refresh = QShortcut(QKeySequence(Qt.Key.Key_F5), self)
-        refresh.activated.connect(ctx.refresh_all)
-
-        if ctx.updates is not None:
-            ctx.updates.available.connect(self._on_update_available)
-            ctx.updates.up_to_date.connect(lambda _r, manual: manual and self._report_update())
-            ctx.updates.failed.connect(lambda _e, manual: manual and self._report_update())
 
     # Updates ------------------------------------------------------------------------- #
     def _on_update_available(self, release, manual: bool) -> None:

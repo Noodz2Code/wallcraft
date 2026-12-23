@@ -4,12 +4,10 @@ from __future__ import annotations
 
 import os
 import shlex
-import sys
 from pathlib import Path
 
 from ... import APP_NAME
-
-AUTOSTART_FLAG = "--autostart"
+from ..launch import AUTOSTART_FLAG, launch_args
 
 
 def autostart_file() -> Path:
@@ -19,11 +17,7 @@ def autostart_file() -> Path:
 
 def launch_command() -> str:
     appimage = os.environ.get("APPIMAGE")  # set by the AppImage runtime
-    if appimage:
-        return f"{shlex.quote(appimage)} {AUTOSTART_FLAG}"
-    if getattr(sys, "frozen", False):
-        return f"{shlex.quote(sys.executable)} {AUTOSTART_FLAG}"
-    return f"{shlex.quote(sys.executable)} -m wallcraft {AUTOSTART_FLAG}"
+    return shlex.join([appimage, AUTOSTART_FLAG] if appimage else launch_args())
 
 
 def is_enabled() -> bool:

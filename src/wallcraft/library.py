@@ -9,11 +9,7 @@ from enum import Enum
 from functools import lru_cache
 from pathlib import Path
 
-IMAGE_EXTS = frozenset(
-    {".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".bmp", ".dib", ".tif", ".tiff"}
-)
-# Formats the Windows desktop renders without conversion.
-NATIVE_IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".bmp", ".dib", ".tif", ".tiff"})
+IMAGE_EXTS = frozenset({".jpg", ".jpeg", ".jpe", ".jfif", ".png", ".bmp", ".dib", ".tif", ".tiff"})
 # Every container below was verified to play through Qt Multimedia's FFmpeg backend.
 VIDEO_EXTS = frozenset({
     ".mp4", ".m4v", ".mov", ".mkv", ".webm",           # modern (H.264, H.265, VP8/9, AV1)
@@ -101,6 +97,11 @@ def file_tag(path: str) -> str:
 def norm(path: str) -> str:
     """Canonical form for comparing paths (case-insensitive on Windows)."""
     return os.path.normcase(os.path.abspath(path))
+
+
+def is_inside(path: str, folder: str) -> bool:
+    """True if ``path`` is somewhere below ``folder`` ("/w/nature2/a.jpg" is not inside "/w/nature")."""
+    return norm(path).startswith(norm(folder).rstrip("\\/") + os.sep)
 
 
 @dataclass(frozen=True)

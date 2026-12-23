@@ -196,20 +196,23 @@ The release workflow builds all of them on GitHub when you push a version tag.
 
 ```
 src/wallcraft/
-├── app.py               startup, logging, single instance, tray
+├── app.py               startup: command line, single instance, window and tray
 ├── controller.py        the engine: picks each monitor's static and animated wallpaper and keeps them applied
-├── config.py            settings model and JSON persistence
+├── static_layer.py      sets static wallpapers and remembers what is applied
+├── config.py            settings model, loading and saving
+├── serde.py             tolerant dataclass ↔ JSON conversion
 ├── schedule.py          time-of-day and theme scheduling
 ├── solar.py             offline sunrise/sunset calculation
 ├── slideshow.py         playlist ordering
 ├── rules.py             performance/battery rules
 ├── library.py           media types and folder scanning
 ├── updates.py           update check against GitHub releases
-├── live/                animated wallpaper players (mpv processes, or the built-in Qt player)
-├── services/            library, thumbnails, video still frames, config store, update checker
+├── logs.py, smoke.py    logging, and the self-check CI runs on packaged builds
+├── live/                animated wallpaper players behind one LivePlayer interface (mpv processes, or built-in Qt)
+├── services/            library, slideshow, thumbnails, video still frames, config store, update checker
 ├── platform/            everything OS-specific, behind one Backend interface
 │   ├── windows/         Win32 via ctypes: IDesktopWallpaper, WorkerW embedding, power, theme
-│   ├── linux/           gsettings/xfconf/Plasma/sway adapters, X11 via libX11, sysfs + D-Bus
+│   ├── linux/           gsettings/xfconf/Plasma/sway wallpaper and theme, X11 via libX11, sysfs + D-Bus
 │   └── macos/           PyObjC: NSWorkspace, desktop-level windows, power, appearance
 └── ui/                  Qt (PySide6) interface
 ```

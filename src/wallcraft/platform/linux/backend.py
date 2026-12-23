@@ -10,9 +10,9 @@ from pathlib import Path
 
 from ...config import FitMode
 from ...rules import SystemState
-from ..base import Backend, Monitor, qt_monitors
+from ..base import Backend, LiveStrategy, Monitor, qt_monitors, qt_theme
 from ..images import prepare_image
-from . import autostart, desktop, system
+from . import autostart, desktop, system, theme, wallpaper
 
 log = logging.getLogger(__name__)
 
@@ -47,21 +47,21 @@ class LinuxBackend(Backend):
 
     @property
     def supports_desktop_embedding(self) -> bool:  # type: ignore[override]
-        return self.live_strategy in ("surface", "external")
+        return self.live_strategy in (LiveStrategy.SURFACE, LiveStrategy.EXTERNAL)
 
     @property
-    def live_strategy(self) -> str:
+    def live_strategy(self) -> LiveStrategy:
         if self.session == "x11":
-            return "surface"
-        if self.family not in ("gnome", "budgie") and self.live_external_program():
-            return "external"
-        return "none"
+            return LiveStrategy.SURFACE
+        if self.family not in desktop.GNOME_LIKE and self.live_external_program():
+            return LiveStrategy.EXTERNAL
+        return LiveStrategy.NONE
 
     @property
     def live_unsupported_reason(self) -> str:
-        if self.live_strategy != "none":
+        if self.live_strategy != LiveStrategy.NONE:
             return ""
-        if self.family in ("gnome", "budgie"):
+        if self.family in desktop.GNOME_LIKE:
             return ("GNOME on Wayland doesn't let apps draw behind the desktop. Choose “GNOME on Xorg” on the "
                     "login screen to use animated wallpapers.")
         return "Install mpvpaper (and mpv) to play animated wallpapers on Wayland."
@@ -82,8 +82,8 @@ class LinuxBackend(Backend):
         target = monitor_id if self.supports_per_monitor else None
         if monitor_id and target is None:
             log.info("%s sets one wallpaper for all displays; applying it everywhere", self.family)
-        desktop.set_wallpaper(self._runner, self.family, image, fit, target,
-                              all_monitors=[m.device for m in qt_monitors()])
+        wallpaper.set_wallpaper(self._runner, self.family, image, fit, target,
+                                all_monitors=[m.device for m in qt_monitors()])
         self._current[target or "*"] = path
 
     def current_static_wallpaper(self, monitor_id: str | None = None) -> str | None:
@@ -91,22 +91,13 @@ class LinuxBackend(Backend):
 
     # Theme ---------------------------------------------------------------------------- #
     def os_theme(self) -> str:
-        theme = desktop.read_theme(self._runner, self.family)
-        if theme:
-            return theme
-        try:
-            from PySide6.QtCore import Qt
-            from PySide6.QtGui import QGuiApplication
-
-            return "dark" if QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark else "light"
-        except Exception:  # noqa: BLE001
-            return "light"
+        return theme.read_theme(self._runner, self.family) or qt_theme()
 
     def set_os_theme(self, apps_light: bool | None, system_light: bool | None) -> None:
         light = apps_light if apps_light is not None else system_light
         if light is None:
             return
-        desktop.write_theme(self._runner, self.family, dark=not light)
+        theme.write_theme(self._runner, self.family, dark=not light)
 
     # System state ----------------------------------------------------------------------- #
     def _x(self):

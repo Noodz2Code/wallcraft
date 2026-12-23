@@ -38,6 +38,8 @@ python -m pytest
 - Delayed calls must pass a context object: `QTimer.singleShot(ms, self, self.method)`, not
   `QTimer.singleShot(ms, self.method)`. Qt then cancels the timer if the object is destroyed first;
   without it, the callback runs on a deleted object and crashes.
+- For a drop-down of enum values use `EnumCombo` (`ui/forms.py`), not `QComboBox.currentData()`: Qt returns our
+  `str`-based enums as plain strings.
 
 ## Code layout
 

@@ -7,20 +7,19 @@ import sys
 import winreg
 
 from ... import APP_NAME
+from ..launch import launch_args
 
 _RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
-AUTOSTART_FLAG = "--autostart"
 
 
 def launch_command() -> str:
-    if getattr(sys, "frozen", False):
-        return f'"{sys.executable}" {AUTOSTART_FLAG}'
-    # Running from source: prefer pythonw.exe so no console window appears.
     exe = sys.executable
+    # Running from source: prefer pythonw.exe so no console window appears.
     pythonw = os.path.join(os.path.dirname(exe), "pythonw.exe")
-    if os.path.exists(pythonw):
+    if not getattr(sys, "frozen", False) and os.path.exists(pythonw):
         exe = pythonw
-    return f'"{exe}" -m wallcraft {AUTOSTART_FLAG}'
+    program, *args = launch_args(exe)
+    return " ".join([f'"{program}"', *args])
 
 
 def is_enabled() -> bool:

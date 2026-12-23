@@ -4,9 +4,21 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from enum import Enum
 
 from ..config import FitMode
 from ..rules import SystemState
+
+
+class LiveStrategy(str, Enum):
+    """How live wallpapers are shown on a system."""
+
+    ATTACH = "attach"      # the player opens its own window; the backend moves it behind the icons (Windows)
+    SURFACE = "surface"    # Wallcraft opens a window, the backend turns it into a desktop-level window,
+    #                        and the player draws into it (Linux X11, macOS)
+    EXTERNAL = "external"  # a helper program draws the wallpaper itself (mpvpaper on Wayland)
+    PREVIEW = "preview"    # no desktop integration: show a normal preview window (development)
+    NONE = "none"          # not possible here; ``Backend.live_unsupported_reason`` explains why
 
 
 @dataclass(frozen=True)
@@ -48,6 +60,17 @@ def qt_monitors() -> list[Monitor]:
     return monitors or [Monitor("screen0", "Display 1", 0, 0, 1920, 1080, True, "screen0", (0, 0, 1920, 1080))]
 
 
+def qt_theme() -> str:
+    """"light" or "dark" as Qt detects it, for systems without a more reliable source."""
+    try:
+        from PySide6.QtCore import Qt
+        from PySide6.QtGui import QGuiApplication
+
+        return "dark" if QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark else "light"
+    except Exception:  # noqa: BLE001 - very old Qt or no app instance
+        return "light"
+
+
 class Backend(ABC):
     name = "base"
     supports_desktop_embedding = False
@@ -75,16 +98,9 @@ class Backend(ABC):
     def system_state(self, monitors: list[Monitor]) -> SystemState:
         return SystemState()
 
-    # How live wallpapers are shown on this system:
-    #   "attach"   the player opens its own window and the backend moves it behind the icons (Windows)
-    #   "surface"  Wallcraft opens a window, the backend turns it into a desktop-level window, and the
-    #              player draws into it (Linux X11, macOS)
-    #   "external" a helper program draws the wallpaper itself (mpvpaper on Wayland)
-    #   "preview"  no desktop integration: show a normal preview window (development)
-    #   "none"     not possible here; ``live_unsupported_reason`` explains why
     @property
-    def live_strategy(self) -> str:
-        return "attach" if self.supports_desktop_embedding else "preview"
+    def live_strategy(self) -> LiveStrategy:
+        return LiveStrategy.ATTACH if self.supports_desktop_embedding else LiveStrategy.PREVIEW
 
     @property
     def live_unsupported_reason(self) -> str:

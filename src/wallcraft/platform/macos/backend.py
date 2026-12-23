@@ -14,7 +14,6 @@ import logging
 import os
 import plistlib
 import subprocess
-import sys
 from pathlib import Path
 
 import AppKit  # noqa: N813 - PyObjC module names
@@ -25,8 +24,9 @@ import Quartz
 from ... import APP_ID
 from ...config import FitMode
 from ...rules import SystemState
-from ..base import Backend, Monitor, qt_monitors
+from ..base import Backend, LiveStrategy, Monitor, qt_monitors
 from ..images import prepare_image
+from ..launch import launch_args
 from .pmset import parse_pmset
 
 log = logging.getLogger(__name__)
@@ -53,8 +53,8 @@ class MacBackend(Backend):
     supports_autostart = True
 
     @property
-    def live_strategy(self) -> str:
-        return "surface"
+    def live_strategy(self) -> LiveStrategy:
+        return LiveStrategy.SURFACE
 
     # Monitors / wallpaper ---------------------------------------------------------- #
     def list_monitors(self) -> list[Monitor]:
@@ -180,11 +180,9 @@ class MacBackend(Backend):
         if not enabled:
             LAUNCH_AGENT.unlink(missing_ok=True)
             return
-        args = [sys.executable, "--autostart"] if getattr(sys, "frozen", False) \
-            else [sys.executable, "-m", "wallcraft", "--autostart"]
         LAUNCH_AGENT.parent.mkdir(parents=True, exist_ok=True)
         with open(LAUNCH_AGENT, "wb") as fh:
-            plistlib.dump({"Label": f"io.github.{APP_ID}", "ProgramArguments": args, "RunAtLoad": True}, fh)
+            plistlib.dump({"Label": f"io.github.{APP_ID}", "ProgramArguments": launch_args(), "RunAtLoad": True}, fh)
 
     def reveal_in_file_manager(self, path: str) -> None:
         subprocess.Popen(["open", "-R", path])  # noqa: S603, S607

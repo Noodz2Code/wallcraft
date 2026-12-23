@@ -1,9 +1,4 @@
-"""Configuration model and JSON persistence.
-
-Loading is tolerant: unknown keys are ignored, missing keys take defaults and
-invalid values fall back to the field default, so an old or hand-edited config
-never prevents the app from starting.
-"""
+"""Configuration model, and loading/saving it as JSON (see ``serde`` for the conversion rules)."""
 
 from __future__ import annotations
 
@@ -12,11 +7,12 @@ import logging
 import os
 import tempfile
 import time
-import types
-from dataclasses import MISSING, dataclass, field, fields, is_dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
-from typing import Any, Union, get_args, get_origin, get_type_hints
+
+from .library import is_live
+from .serde import from_dict, to_dict
 
 log = logging.getLogger(__name__)
 
@@ -99,10 +95,44 @@ class Appearance(str, Enum):
     LIGHT = "light"
     DARK = "dark"
 
+    @property
+    def label(self) -> str:
+        return {
+            Appearance.SYSTEM: "Match system",
+            Appearance.LIGHT: "Light",
+            Appearance.DARK: "Dark",
+        }[self]
+
 
 class ThemeSchedule(str, Enum):
     SUN = "sun"
     CUSTOM = "custom"
+
+
+class Section:
+    """What changed, as emitted by ``ConfigStore.changed``.
+
+    Pages reload when their own section changes. The more specific names are used by a page for
+    edits it already shows, so it doesn't rebuild itself (and lose focus) while being edited.
+    """
+
+    ALL = ""
+    MODE = "mode"
+    MANUAL = "manual"
+    LIBRARY = "library"
+    FAVORITES = "favorites"
+    SLIDESHOW = "slideshow"
+    SLIDESHOW_OPTIONS = "slideshow-options"
+    PLAYLIST = "playlist"
+    TIME_OF_DAY = "time_of_day"
+    TOD_LOCATION = "tod-location"
+    TOD_SLOTS = "tod-slots"
+    THEME = "theme"
+    THEME_OPTIONS = "theme-options"
+    THEME_WALLPAPERS = "theme-wallpapers"
+    PERFORMANCE = "performance"
+    GENERAL = "general"
+    UPDATES = "updates"
 
 
 @dataclass
@@ -193,7 +223,7 @@ class Config:
     version: int = CONFIG_VERSION
     mode: Mode = Mode.MANUAL
     # Manual assignments: monitor id -> path. The key "*" applies to every monitor.
-    # Two independent layers: the static Windows wallpaper, and an animated one drawn on top.
+    # Two independent layers: the static desktop wallpaper, and an animated one drawn on top.
     manual: dict[str, str] = field(default_factory=dict)
     manual_live: dict[str, str] = field(default_factory=dict)
     library_folders: list[str] = field(default_factory=list)
@@ -208,100 +238,12 @@ class Config:
     state: RuntimeState = field(default_factory=RuntimeState)
 
 
-# --------------------------------------------------------------------------- #
-# Generic (de)serialisation
-# --------------------------------------------------------------------------- #
-
-_DROP = object()
-
-
-def _field_default(f) -> Any:
-    if f.default is not MISSING:
-        return f.default
-    if f.default_factory is not MISSING:  # type: ignore[misc]
-        return f.default_factory()  # type: ignore[misc]
-    return None
-
-
-def _coerce(tp: Any, value: Any, default: Any) -> Any:
-    origin = get_origin(tp)
-    try:
-        if origin in (Union, types.UnionType):
-            if value is None:
-                return None if type(None) in get_args(tp) else default
-            for arg in get_args(tp):
-                if arg is type(None):
-                    continue
-                result = _coerce(arg, value, _DROP)
-                if result is not _DROP:
-                    return result
-            return default
-        if is_dataclass(tp):
-            return from_dict(tp, value) if isinstance(value, dict) else default
-        if isinstance(tp, type) and issubclass(tp, Enum):
-            return tp(value)
-        if origin is list:
-            if not isinstance(value, list):
-                return default
-            (item_tp,) = get_args(tp)
-            items = (_coerce(item_tp, v, _DROP) for v in value)
-            return [v for v in items if v is not _DROP]
-        if origin is dict:
-            if not isinstance(value, dict):
-                return default
-            _, val_tp = get_args(tp)
-            out = {}
-            for k, v in value.items():
-                cv = _coerce(val_tp, v, _DROP)
-                if cv is not _DROP:
-                    out[str(k)] = cv
-            return out
-        if tp is bool:
-            return value if isinstance(value, bool) else default
-        if tp is int:
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                return default
-            return int(value)
-        if tp is float:
-            if isinstance(value, bool) or not isinstance(value, (int, float)):
-                return default
-            return float(value)
-        if tp is str:
-            return value if isinstance(value, str) else default
-    except (TypeError, ValueError):
-        return default
-    return value
-
-
-def from_dict(cls: type, data: dict) -> Any:
-    hints = get_type_hints(cls)
-    kwargs = {}
-    for f in fields(cls):
-        if f.name in data:
-            kwargs[f.name] = _coerce(hints[f.name], data[f.name], _field_default(f))
-    return cls(**kwargs)
-
-
-def to_dict(obj: Any) -> Any:
-    if is_dataclass(obj):
-        return {f.name: to_dict(getattr(obj, f.name)) for f in fields(obj)}
-    if isinstance(obj, Enum):
-        return obj.value
-    if isinstance(obj, list):
-        return [to_dict(v) for v in obj]
-    if isinstance(obj, dict):
-        return {k: to_dict(v) for k, v in obj.items()}
-    return obj
-
-
 def _clamp(value: int, lo: int, hi: int) -> int:
     return max(lo, min(hi, value))
 
 
 def normalize(cfg: Config) -> Config:
     """Clamp numeric values into sane ranges and migrate older settings."""
-    from .library import is_live
-
     # Older versions stored animated wallpapers with static ones; move them to their own layer.
     for key, path in list(cfg.manual.items()):
         if path and is_live(path):

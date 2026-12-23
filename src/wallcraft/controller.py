@@ -5,26 +5,30 @@ from __future__ import annotations
 import logging
 import os
 import threading
-import time
 from datetime import datetime
 
 from PySide6.QtCore import QObject, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
-from .config import Config, Mode, RuleAction
+from .config import Config, Mode, RuleAction, Section
 from .library import MediaItem, is_live, norm
 from .live.host import LiveHost
 from .platform.base import Backend, Monitor
 from .rules import Decision, SystemState, evaluate
-from .schedule import Resolution, effective_location, resolve, theme_at
+from .schedule import effective_location, resolve, theme_at
 from .services.config_store import ConfigStore
 from .services.library_service import LibraryService
-from .slideshow import Slideshow
+from .services.slideshow_service import SlideshowService
+from .static_layer import StaticLayer
 
 log = logging.getLogger(__name__)
 
 ALL = "*"
 TICK_MS = 10_000
+REFRESH_DELAY_MS = 50  # groups several setting changes into one refresh
+SCREENS_DELAY_MS = 1500  # displays report several changes while they settle
+STATUS_LABELS = {"playing": "Playing", "paused": "Paused", "stopped": "Stopped", "starting": "Starting"}
+NO_LIVE_TEXT = "No live wallpaper active"
 
 
 class Controller(QObject):
@@ -53,33 +57,30 @@ class Controller(QObject):
         # What each monitor should show, per layer (monitor id -> path, "" for nothing).
         self.current_static: dict[str, str] = {}
         self.current_live: dict[str, str] = {}
-        self._static_applied: dict[str, tuple[str, object]] = {}  # monitor id -> (path, fit) on the desktop
+        self._statics = StaticLayer(backend)
         self._mode_layer: str | None = None  # which layer the automatic mode currently drives
         self.system_state = SystemState()
         self.decisions: dict[str, Decision] = {}
-        self.tod_resolution: Resolution | None = None
         self._os_theme = "light"
         self._user_paused = False
         self._applied_sig: tuple | None = None
-        self._slideshow = Slideshow()
+        self._slideshow = SlideshowService(store, library)
         self._started = False
 
-        self._tick = QTimer(self)
-        self._tick.setInterval(TICK_MS)
-        self._tick.timeout.connect(self.refresh)
-        self._poll = QTimer(self)
-        self._poll.timeout.connect(self._poll_system)
-        self._refresh_soon = QTimer(self)
-        self._refresh_soon.setSingleShot(True)
-        self._refresh_soon.setInterval(50)
-        self._refresh_soon.timeout.connect(self.refresh)
-        self._screens_soon = QTimer(self)
-        self._screens_soon.setSingleShot(True)
-        self._screens_soon.setInterval(1500)
-        self._screens_soon.timeout.connect(self._on_screens_changed)
+        self._tick = self._timer(self.refresh, TICK_MS)
+        self._poll = self._timer(self._poll_system)
+        self._refresh_soon = self._timer(self.refresh, REFRESH_DELAY_MS, single_shot=True)
+        self._screens_soon = self._timer(self._on_screens_changed, SCREENS_DELAY_MS, single_shot=True)
 
         store.changed.connect(self._on_config_changed)
         library.changed.connect(self._refresh_soon.start)
+
+    def _timer(self, slot, interval_ms: int = 0, single_shot: bool = False) -> QTimer:
+        timer = QTimer(self)
+        timer.setInterval(interval_ms)
+        timer.setSingleShot(single_shot)
+        timer.timeout.connect(slot)
+        return timer
 
     # ------------------------------------------------------------------------ #
     @property
@@ -128,11 +129,11 @@ class Controller(QObject):
         self.refresh(force=True)
 
     def _on_config_changed(self, section: str) -> None:
-        if section == "performance":
+        if section == Section.PERFORMANCE:
             self._poll.setInterval(self.cfg.performance.poll_seconds * 1000)
             self.live.set_audio(self.cfg.performance.muted, self.cfg.performance.volume)
             self._poll_system()
-        if section == "general":
+        if section == Section.GENERAL:
             self.backend.set_full_quality_jpeg(self.cfg.general.full_quality_jpeg)
         self._refresh_soon.start()
 
@@ -140,7 +141,7 @@ class Controller(QObject):
     def set_mode(self, mode: Mode) -> None:
         if self.cfg.mode is not mode:
             self.cfg.mode = mode
-            self.store.mark_dirty("mode")
+            self.store.mark_dirty(Section.MODE)
 
     @property
     def in_use(self) -> set[str]:
@@ -165,7 +166,7 @@ class Controller(QObject):
         setattr(cfg, layer_name, layer)
         if takes_over:
             cfg.mode = Mode.MANUAL
-        self.store.mark_dirty("manual")
+        self.store.mark_dirty(Section.MANUAL)
         self.refresh()
         if not live:
             targets = [monitor_id] if monitor_id else [m.id for m in self.monitors]
@@ -182,13 +183,13 @@ class Controller(QObject):
             cfg.manual_live = {mid: p for mid, p in self.current_live.items() if p and mid != monitor_id}
         if cfg.mode is not Mode.MANUAL and self._mode_layer == "live":
             cfg.mode = Mode.MANUAL
-        self.store.mark_dirty("manual")
+        self.store.mark_dirty(Section.MANUAL)
         self.refresh()
 
     def next_wallpaper(self, step: int = 1) -> None:
         cfg = self.cfg
         if cfg.mode is Mode.SLIDESHOW:
-            self._advance_slideshow(step)
+            self._slideshow.advance(step)
             self.refresh()
             return
         if cfg.mode is Mode.MANUAL:
@@ -204,15 +205,13 @@ class Controller(QObject):
         self.message.emit(f"Next/previous isn't available in {cfg.mode.label} mode.")
 
     def reload_all(self) -> None:
-        """Refresh everything: rescan the library, look up the displays and Explorer's desktop
+        """Refresh everything: rescan the library, look up the displays and the desktop
         layer again, restart the animated wallpapers and re-apply the static ones."""
         log.info("Refreshing all wallpapers")
         self.monitors = self.backend.list_monitors()
         self.backend.reset_desktop()
         self.library.rescan()
         self.live.restart_all()
-        self._applied_sig = None
-        self._static_applied.clear()
         self.refresh(force=True)
         self.message.emit("Wallpapers refreshed.")
 
@@ -221,7 +220,7 @@ class Controller(QObject):
         self._poll_system()
 
     def set_os_theme(self, theme: str) -> None:
-        """Switch Windows light/dark mode (in a thread: the broadcast can block)."""
+        """Switch the system's light/dark mode (in a thread: it can block for a while)."""
         if not self.backend.supports_os_theme_write:
             self.message.emit("Changing the system theme isn't supported on this platform.")
             return
@@ -234,61 +233,13 @@ class Controller(QObject):
             try:
                 self.backend.set_os_theme(apps, system)
             except OSError:
-                log.exception("Failed to switch Windows theme")
+                log.exception("Failed to switch the system theme")
 
         threading.Thread(target=work, name="theme-switch", daemon=True).start()
         QTimer.singleShot(800, self, self._poll_system)
 
-    # Slideshow ------------------------------------------------------------------ #
-    def slideshow_items(self) -> list[str]:
-        ss = self.cfg.slideshow
-        if ss.use_library or not ss.items:
-            paths = [i.path for i in self.library.items]
-        else:
-            paths = []
-            for p in ss.items:
-                if os.path.isdir(p):
-                    paths.extend(i.path for i in self.library.items if norm(i.path).startswith(norm(p)))
-                else:
-                    paths.append(p)
-        if not ss.include_live:
-            def live(p: str) -> bool:
-                item = self.library.find(p)
-                return item.is_live if item else is_live(p)
-
-            paths = [p for p in paths if not live(p)]
-        return paths
-
     def slideshow_next_change(self) -> float | None:
-        if self.cfg.mode is not Mode.SLIDESHOW or not self.cfg.state.slideshow_current:
-            return None
-        return self.cfg.state.slideshow_changed_at + self.cfg.slideshow.interval_minutes * 60
-
-    def _sync_slideshow(self) -> None:
-        st = self.cfg.state
-        self._slideshow.configure(self.slideshow_items(), self.cfg.slideshow.shuffle,
-                                  current=st.slideshow_current or None)
-
-    def _advance_slideshow(self, step: int) -> str | None:
-        self._sync_slideshow()
-        cur = self._slideshow.next() if step >= 0 else self._slideshow.previous()
-        st = self.cfg.state
-        st.slideshow_current = cur or ""
-        st.slideshow_changed_at = time.time()
-        self.store.save_later()
-        return cur
-
-    def _slideshow_wallpaper(self) -> str | None:
-        st = self.cfg.state
-        if not self.slideshow_items():
-            # Library not scanned yet (or empty): keep the saved position and timer untouched.
-            return st.slideshow_current or None
-        self._sync_slideshow()
-        cur = self._slideshow.current
-        due = time.time() - st.slideshow_changed_at >= self.cfg.slideshow.interval_minutes * 60
-        if cur is None or due:
-            cur = self._advance_slideshow(1)
-        return cur
+        return self._slideshow.next_change()
 
     # Time of day ---------------------------------------------------------------- #
     def location(self):
@@ -299,7 +250,6 @@ class Controller(QObject):
         slots = self.cfg.time_of_day.slots
         now = datetime.now().astimezone()
         res = resolve(slots, now, self.location(), include=lambda s: bool(s.wallpaper))
-        self.tod_resolution = res
         if res is not None:
             return slots[res.index].wallpaper
         return next((s.wallpaper for s in slots if s.wallpaper), None)
@@ -309,7 +259,7 @@ class Controller(QObject):
         if not th.auto_switch or not self.backend.supports_os_theme_write:
             return
         want = theme_at(datetime.now().astimezone(), th.schedule, th.light_time, th.dark_time, self.location())
-        # Act only on transitions so a manual change in Windows Settings isn't fought every tick.
+        # Act only on transitions so a manual change in the system settings isn't fought every tick.
         if want != self.cfg.state.last_auto_theme:
             self.cfg.state.last_auto_theme = want
             self.store.save_later()
@@ -320,7 +270,7 @@ class Controller(QObject):
     def _mode_wallpaper(self) -> str | None:
         cfg = self.cfg
         if cfg.mode is Mode.SLIDESHOW:
-            return self._slideshow_wallpaper()
+            return self._slideshow.current()
         if cfg.mode is Mode.TIME_OF_DAY:
             return self._time_of_day_wallpaper()
         if cfg.mode is Mode.THEME:
@@ -377,7 +327,7 @@ class Controller(QObject):
             return
         self._applied_sig = sig
         if force:
-            self._static_applied.clear()
+            self._statics.forget()
         for p in {p for p in (*static_desired.values(), *live_desired.values()) if p and not os.path.isfile(p)}:
             log.warning("Wallpaper file not found: %s", p)
             self.message.emit(f"File not found: {os.path.basename(p)}")
@@ -410,56 +360,28 @@ class Controller(QObject):
         todo = {}
         for mon in self.monitors:
             target = self.current_static.get(mon.id, "")
-            if not target or self._static_applied.get(mon.id) == (target, fit):
-                continue
-            if self.live.state(mon.id) not in ("", "stopped"):
-                continue
-            todo[mon.id] = target
-        if todo and self._set_statics(todo):
-            for mid, path in todo.items():
-                self._static_applied[mid] = (path, fit)
-
-    def _set_statics(self, assign: dict[str, str]) -> bool:
-        fit = self.cfg.general.fit
-        all_ids = {m.id for m in self.monitors}
-        paths = set(assign.values())
+            covered = self.live.state(mon.id) not in ("", "stopped")
+            if target and not covered and not self._statics.is_applied(mon.id, target, fit):
+                todo[mon.id] = target
+        if not todo:
+            return
         try:
-            if len(paths) == 1 and set(assign) == all_ids:
-                self.backend.set_static_wallpaper(paths.pop(), fit, None)
-            else:
-                for mid, p in assign.items():
-                    self.backend.set_static_wallpaper(p, fit, mid)
-            return True
+            self._statics.apply(todo, fit, [m.id for m in self.monitors])
         except OSError as exc:
             log.error("Setting wallpaper failed: %s", exc)
             self.message.emit(f"Couldn't set wallpaper: {exc}")
-            return False
 
     # Rules ---------------------------------------------------------------------- #
     def _poll_system(self) -> None:
         if not self._started:
             return
-        theme = self.backend.os_theme()
-        if theme != self._os_theme:
-            self._os_theme = theme
-            log.info("Windows theme is now %s", theme)
-            self.osThemeChanged.emit(theme)
-            if self.cfg.mode is Mode.THEME:
-                self._refresh_soon.start()
-
+        self._poll_theme()
         try:
-            state = self.backend.system_state(self.monitors)
+            self.system_state = self.backend.system_state(self.monitors)
         except OSError:
             log.exception("Reading system state failed")
-            state = SystemState()
-        self.system_state = state
-        perf = self.cfg.performance
-        decisions = {}
-        for mon in self.monitors:
-            d = evaluate(perf, state, mon.id)
-            if self._user_paused:
-                d = d.combine(RuleAction.PAUSE, "paused by you")
-            decisions[mon.id] = d
+            self.system_state = SystemState()
+        decisions = {mon.id: self._decide(mon) for mon in self.monitors}
         if decisions != self.decisions:
             self.decisions = decisions
             self.liveStatusChanged.emit()
@@ -467,20 +389,34 @@ class Controller(QObject):
         self.live.check_health()
         self.systemStateChanged.emit()
 
+    def _poll_theme(self) -> None:
+        theme = self.backend.os_theme()
+        if theme == self._os_theme:
+            return
+        self._os_theme = theme
+        log.info("System theme is now %s", theme)
+        self.osThemeChanged.emit(theme)
+        if self.cfg.mode is Mode.THEME:
+            self._refresh_soon.start()
+
+    def _decide(self, mon: Monitor) -> Decision:
+        decision = evaluate(self.cfg.performance, self.system_state, mon.id)
+        return decision.combine(RuleAction.PAUSE, "paused by you") if self._user_paused else decision
+
     def live_status(self) -> str:
         """One-line, human readable status of live wallpaper playback."""
         if not self.live.has_assignments:
-            return "No live wallpaper active"
+            return NO_LIVE_TEXT
         if self.live.error:
             return self.live.error
-        states = []
-        for mon in self.monitors:
-            s = self.live.state(mon.id)
-            if not s:
-                continue
-            d = self.decisions.get(mon.id)
-            reason = f" ({', '.join(d.reasons)})" if d and d.reasons and s != "playing" else ""
-            label = {"playing": "Playing", "paused": "Paused", "stopped": "Stopped", "starting": "Starting"}[s]
-            prefix = f"{mon.name}: " if len(self.monitors) > 1 else ""
-            states.append(f"{prefix}{label}{reason}")
-        return " · ".join(states) or "No live wallpaper active"
+        return " · ".join(filter(None, map(self._monitor_status, self.monitors))) or NO_LIVE_TEXT
+
+    def _monitor_status(self, mon: Monitor) -> str:
+        state = self.live.state(mon.id)
+        if not state:
+            return ""
+        text = STATUS_LABELS[state]
+        decision = self.decisions.get(mon.id)
+        if decision and decision.reasons and state != "playing":
+            text += f" ({', '.join(decision.reasons)})"
+        return f"{mon.name}: {text}" if len(self.monitors) > 1 else text

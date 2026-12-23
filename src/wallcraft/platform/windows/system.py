@@ -39,13 +39,9 @@ def session_locked() -> bool:
         win32.CloseDesktop(desk)
 
 
-def _monitor_lookup(monitors: list[Monitor]) -> dict[str, Monitor]:
-    return {m.device: m for m in monitors if m.device}
-
-
 def occluded_monitors(monitors: list[Monitor]) -> tuple[frozenset[str], frozenset[str]]:
     """Return (fullscreen monitor ids, maximized monitor ids)."""
-    by_device = _monitor_lookup(monitors)
+    by_device = {m.device: m for m in monitors if m.device}
     own_pid = win32.GetCurrentProcessId()
     fullscreen: set[str] = set()
     maximized: set[str] = set()

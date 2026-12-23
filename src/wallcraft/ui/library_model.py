@@ -17,7 +17,7 @@ from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QListView, QStyle, QStyledItemDelegate
 
 from ..library import MediaItem, norm
-from . import style
+from . import icons, style
 
 if TYPE_CHECKING:
     from .context import AppContext
@@ -189,9 +189,9 @@ class ThumbDelegate(QStyledItemDelegate):
         painter.setFont(badge_font)
         # File-type tag on every tile; animated formats get the accent colour.
         tag_bg = QColor(t["animated_tag"]) if item.is_live else QColor(0, 0, 0, 160)
-        x = style.draw_badge(painter, thumb.x() + 8, thumb.y() + 8, item.tag, tag_bg, QColor("#FFFFFF"))
+        x = icons.draw_badge(painter, thumb.x() + 8, thumb.y() + 8, item.tag, tag_bg, QColor("#FFFFFF"))
         if self._in_use(item.path):
-            style.draw_badge(painter, x, thumb.y() + 8, "IN USE", QColor(t["accent"]), QColor(t["on_accent"]))
+            icons.draw_badge(painter, x, thumb.y() + 8, "IN USE", QColor(t["accent"]), QColor(t["on_accent"]))
         if self._ctx.library.is_favorite(item.path):
             # Same dark disc as the type badge so the star reads on any image.
             d = painter.fontMetrics().height() + 4
@@ -200,7 +200,7 @@ class ThumbDelegate(QStyledItemDelegate):
             painter.setBrush(QColor(0, 0, 0, 160))
             painter.drawEllipse(disc)
             gold = QColor("#FFC93C")
-            style.paint_icon(painter, disc.adjusted(3, 3, -3, -3), "star", gold, gold)
+            icons.paint_icon(painter, disc.adjusted(3, 3, -3, -3), "star", gold, gold)
 
         painter.setFont(option.font)
         painter.setPen(QColor(t["text"] if selected else t["muted"]))

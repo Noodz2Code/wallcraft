@@ -7,15 +7,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from ..config import Config, load_config, normalize, save_config
+from ..config import Config, Section, load_config, normalize, save_config
 
 log = logging.getLogger(__name__)
 
 
 class ConfigStore(QObject):
-    # Emitted with a section name ("library", "slideshow", "time_of_day", "theme",
-    # "performance", "general", "mode", "manual") whenever settings change.
-    changed = Signal(str)
+    changed = Signal(str)  # a config.Section, whenever settings change
 
     def __init__(self, path: Path, parent: QObject | None = None) -> None:
         super().__init__(parent)
@@ -26,7 +24,7 @@ class ConfigStore(QObject):
         self._save_timer.setInterval(400)
         self._save_timer.timeout.connect(self.save_now)
 
-    def mark_dirty(self, section: str = "") -> None:
+    def mark_dirty(self, section: str = Section.ALL) -> None:
         """Settings changed: notify listeners and schedule a save."""
         normalize(self.config)
         self._save_timer.start()

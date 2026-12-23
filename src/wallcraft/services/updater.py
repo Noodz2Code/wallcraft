@@ -8,6 +8,7 @@ import time
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, Signal
 
 from .. import __version__
+from ..config import Section
 from ..updates import Release, UpdateError, fetch_latest, is_newer
 from .config_store import ConfigStore
 
@@ -87,7 +88,7 @@ class UpdateChecker(QObject):
 
     def skip(self, release: Release) -> None:
         self._store.config.general.skipped_version = release.version
-        self._store.mark_dirty("updates")
+        self._store.mark_dirty(Section.UPDATES)
 
     def _on_done(self, release: Release | None, error: str, manual: bool) -> None:
         try:

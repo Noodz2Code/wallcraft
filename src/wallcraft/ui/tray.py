@@ -22,6 +22,7 @@ class Tray(QSystemTrayIcon):
         super().__init__(icon)
         self._ctx = ctx
         self._window = window
+        self._update_pending = False
         menu = QMenu()
         menu.addAction("Open Wallcraft", window.show_and_raise)
         menu.addSeparator()
@@ -49,7 +50,6 @@ class Tray(QSystemTrayIcon):
             self._update_action = menu.addAction("Check for updates…", lambda: ctx.updates.check(manual=True))
             ctx.updates.available.connect(self._on_update_available)
             self.messageClicked.connect(self._on_message_clicked)
-        self._update_pending = False
         menu.addAction("Quit Wallcraft", on_quit)
         self._menu = menu  # keep a reference; QSystemTrayIcon doesn't own it
         self.setContextMenu(menu)

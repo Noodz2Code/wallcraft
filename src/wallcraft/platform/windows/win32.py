@@ -66,11 +66,6 @@ JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9
 PROCESS_SET_QUOTA = 0x0100
 PROCESS_TERMINATE = 0x0001
 
-RDW_INVALIDATE = 0x0001
-RDW_ERASE = 0x0004
-RDW_ALLCHILDREN = 0x0080
-RDW_UPDATENOW = 0x0100
-
 MONITOR_DEFAULTTONULL = 0
 MONITORINFOF_PRIMARY = 1
 
@@ -202,7 +197,6 @@ SetLayeredWindowAttributes = _fn(
     user32, "SetLayeredWindowAttributes", wt.BOOL, wt.HWND, wt.DWORD, ctypes.c_ubyte, wt.DWORD
 )
 SystemParametersInfoW = _fn(user32, "SystemParametersInfoW", wt.BOOL, wt.UINT, wt.UINT, ctypes.c_void_p, wt.UINT)
-RedrawWindow = _fn(user32, "RedrawWindow", wt.BOOL, wt.HWND, ctypes.POINTER(wt.RECT), wt.HANDLE, wt.UINT)
 OpenInputDesktop = _fn(user32, "OpenInputDesktop", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
 SwitchDesktop = _fn(user32, "SwitchDesktop", wt.BOOL, wt.HANDLE)
 CloseDesktop = _fn(user32, "CloseDesktop", wt.BOOL, wt.HANDLE)

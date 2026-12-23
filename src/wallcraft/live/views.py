@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import logging
 
-from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QImageReader, QMovie, QPainter, QPalette
 from PySide6.QtWidgets import QVBoxLayout, QWidget
 
 from ..config import FitMode
 from ..library import Kind, MediaItem
+from .player import LivePlayer
 
 log = logging.getLogger(__name__)
 
@@ -198,21 +199,16 @@ class LiveWindow(QWidget):
         self.hide()
 
 
-class QtPlayer(QObject):
+class QtPlayer(LivePlayer):
     """Fallback player that renders inside Wallcraft's own process.
 
     Used for animated WebP, during development on non-Windows systems, and whenever mpv
-    is unavailable or can't play a particular file. Same interface as MpvPlayer.
+    is unavailable or can't play a particular file.
     """
-
-    ready = Signal()
-    failed = Signal(str)
-    exited = Signal()
 
     def __init__(self, item: MediaItem, fit: FitMode, embedded: bool, title: str,
                  parent: QObject | None = None, surface: bool = False) -> None:
-        super().__init__(parent)
-        self.item = item
+        super().__init__(item, parent)
         self._embedded = embedded or surface
         self._win = LiveWindow(item, embedded=embedded, title=title, surface=surface)  # owned by this object
         self._win.set_fit(fit)
@@ -240,8 +236,7 @@ class QtPlayer(QObject):
     def show_embedded(self) -> None:
         self._win.show()
 
-    def place(self, rect) -> None:
-        """Position the window (Qt device-independent coordinates)."""
+    def place(self, rect: QRect) -> None:
         self._win.setGeometry(rect)
 
     def play(self) -> None:
@@ -260,6 +255,3 @@ class QtPlayer(QObject):
         self._closed = True
         self._win.shutdown()
         self._win.close()
-
-    def wait_closed(self, timeout_ms: int = 0) -> None:
-        pass

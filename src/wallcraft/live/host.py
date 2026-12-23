@@ -16,8 +16,10 @@ from PySide6.QtCore import QObject, QRect, QTimer, Signal
 
 from ..config import FitMode, RuleAction
 from ..library import Kind, MediaItem
-from ..platform.base import Backend, Monitor
-from .mpv import MpvPlayer, find_mpv
+from ..platform.base import Backend, LiveStrategy, Monitor
+from .command import find_mpv
+from .mpv import MpvPlayer
+from .player import LivePlayer
 from .views import DesktopSurface, QtPlayer
 
 log = logging.getLogger(__name__)
@@ -32,12 +34,12 @@ class LiveHost(QObject):
     def __init__(self, backend: Backend, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._backend = backend
-        self._players: dict[str, MpvPlayer | QtPlayer] = {}
+        self._players: dict[str, LivePlayer] = {}
         self._attached: set[str] = set()
         # Players that were closed but whose mpv process may still be exiting. They have no Qt
         # parent: Python owns them, and they are released once the process is gone. (Mixing a Qt
         # parent with deleteLater() let a quitting app delete the same player twice and crash.)
-        self._retired: list[MpvPlayer | QtPlayer] = []
+        self._retired: list[LivePlayer] = []
         self._assign: dict[str, MediaItem] = {}
         self._monitors: dict[str, Monitor] = {}
         self._actions: dict[str, RuleAction] = {}
@@ -73,10 +75,6 @@ class LiveHost(QObject):
         if monitor_id not in self._attached:
             return "starting"
         return "playing" if player.playing else "paused"
-
-    def current_item(self, monitor_id: str) -> MediaItem | None:
-        player = self._players.get(monitor_id)
-        return player.item if player else None
 
     # Updates ------------------------------------------------------------------------- #
     def set_assignments(self, assign: dict[str, MediaItem], monitors: list[Monitor], fit: FitMode) -> None:
@@ -139,33 +137,35 @@ class LiveHost(QObject):
 
     # Internals ------------------------------------------------------------------------- #
     def _reconcile(self) -> None:
+        """Make the running players match the assignments, monitors and rule actions."""
         before = self._snapshot()
         had_players = bool(self._players)
-        for mid in list(self._players):
-            item = self._assign.get(mid)
-            if (item is None or item != self._players[mid].item or mid not in self._monitors
-                    or self._actions.get(mid) is RuleAction.STOP):
-                self._drop(mid)
-
-        strategy = self._backend.live_strategy
-        if strategy == "none" and self._assign:
-            # This system can't show animated wallpapers (e.g. GNOME on Wayland); say why.
-            self.error = self._backend.live_unsupported_reason or "Animated wallpapers aren't supported here."
-        for mid, item in self._assign.items():
-            if strategy == "none":
-                break
-            if mid in self._players or self._actions.get(mid) is RuleAction.STOP:
-                continue
-            mon = self._monitors.get(mid)
-            if mon is None or self._failures.get(mid, 0) >= MAX_FAILURES:
-                continue
-            self._create(mid, item, mon)
-
+        for mid in [m for m, player in self._players.items() if not self._still_wanted(m, player)]:
+            self._drop(mid)
+        if self._backend.live_strategy == LiveStrategy.NONE:
+            if self._assign:
+                # This system can't show animated wallpapers (e.g. GNOME on Wayland); say why.
+                self.error = (self._backend.live_unsupported_reason
+                              or "Animated wallpapers aren't supported here.")
+        else:
+            self._start_missing()
         self._apply_actions()
         if had_players and not self._players:
             self._backend.refresh_desktop()
         if before != self._snapshot():
             self.changed.emit()
+
+    def _still_wanted(self, mid: str, player: LivePlayer) -> bool:
+        return (self._assign.get(mid) == player.item and mid in self._monitors
+                and self._actions.get(mid) is not RuleAction.STOP)
+
+    def _start_missing(self) -> None:
+        for mid, item in self._assign.items():
+            if mid in self._players or self._actions.get(mid) is RuleAction.STOP:
+                continue
+            mon = self._monitors.get(mid)
+            if mon is not None and self._failures.get(mid, 0) < MAX_FAILURES:
+                self._start(mid, item, mon)
 
     def _snapshot(self) -> dict[str, str]:
         return {mid: self.state(mid) for mid in self._assign}
@@ -178,45 +178,46 @@ class LiveHost(QObject):
         # GIF through mpv; animated WebP stays on Qt, which is known to decode it.
         return os.path.splitext(item.path)[1].lower() == ".gif"
 
-    def _create(self, mid: str, item: MediaItem, mon: Monitor) -> None:
-        strategy = self._backend.live_strategy
-        embedded = strategy in ("attach", "surface", "external")
-        common = dict(find_window=self._backend.find_process_window, adopt=self._backend.adopt_child_process)
-        player: MpvPlayer | QtPlayer
-        if strategy == "external":
-            # A helper (mpvpaper) draws on the desktop layer itself; we only control it over IPC.
-            player = MpvPlayer(self._mpv or "", item, self._fit, self._muted, self._volume, True,
-                               launcher=self._backend.live_external_program(), output=mon.device, **common)
-        elif strategy == "surface" and self._backend.mpv_embeds_by_wid and self._use_mpv(item):
-            # Linux X11: our desktop-level window, mpv draws into it.
-            player = MpvPlayer(self._mpv, item, self._fit, self._muted, self._volume, True,
-                               surface=DesktopSurface(f"Live wallpaper - {mon.name}"), **common)
-        elif strategy == "attach" and self._use_mpv(item):
-            player = MpvPlayer(self._mpv, item, self._fit, self._muted, self._volume, True, **common)
-        elif strategy == "preview" and self._use_mpv(item):
-            player = MpvPlayer(self._mpv, item, self._fit, self._muted, self._volume, False, **common)
-        else:
-            player = QtPlayer(item, self._fit, embedded and strategy == "attach",
-                              f"Live wallpaper preview - {mon.name}", surface=strategy == "surface")
+    def _start(self, mid: str, item: MediaItem, mon: Monitor) -> None:
+        player = self._create_player(item, mon)
         player.ready.connect(partial(self._on_ready, mid, player))
         player.failed.connect(partial(self._on_failed, mid, player))
         player.exited.connect(partial(self._on_failed, mid, player, "The player stopped unexpectedly."))
         self._players[mid] = player
         player.start()
 
-    def _on_ready(self, mid: str, player) -> None:
+    def _create_player(self, item: MediaItem, mon: Monitor) -> LivePlayer:
+        strategy = self._backend.live_strategy
+        if strategy == LiveStrategy.EXTERNAL:
+            # A helper (mpvpaper) draws on the desktop layer itself; we only control it over IPC.
+            return self._mpv_player(item, launcher=self._backend.live_external_program(), output=mon.device)
+        if self._use_mpv(item):
+            if strategy != LiveStrategy.SURFACE:
+                return self._mpv_player(item, embedded=strategy == LiveStrategy.ATTACH)
+            if self._backend.mpv_embeds_by_wid:
+                # Linux X11: our desktop-level window, mpv draws into it.
+                return self._mpv_player(item, surface=DesktopSurface(f"Live wallpaper - {mon.name}"))
+        return QtPlayer(item, self._fit, strategy == LiveStrategy.ATTACH, f"Live wallpaper preview - {mon.name}",
+                        surface=strategy == LiveStrategy.SURFACE)
+
+    def _mpv_player(self, item: MediaItem, embedded: bool = True, **options) -> MpvPlayer:
+        return MpvPlayer(self._mpv or "", item, self._fit, self._muted, self._volume, embedded,
+                         find_window=self._backend.find_process_window,
+                         adopt=self._backend.adopt_child_process, **options)
+
+    def _on_ready(self, mid: str, player: LivePlayer) -> None:
         if self._players.get(mid) is not player:
             return
         mon = self._monitors.get(mid)
         if mon is None:
             return
         strategy = self._backend.live_strategy
-        if strategy in ("attach", "surface"):
+        if strategy in (LiveStrategy.ATTACH, LiveStrategy.SURFACE):
             hwnd = player.hwnd
             if not hwnd or not self._backend.attach_live_window(hwnd, mon):
                 self._on_failed(mid, player, "Could not place the wallpaper behind the desktop icons.")
                 return
-            if strategy == "surface" and mon.logical:
+            if strategy == LiveStrategy.SURFACE and mon.logical:
                 player.place(QRect(*mon.logical))
             player.show_embedded()
             self._backend.ensure_live_window(hwnd, mon)
@@ -229,12 +230,12 @@ class LiveHost(QObject):
         self._apply_actions()
         self.changed.emit()
 
-    def _on_failed(self, mid: str, player, reason: str) -> None:
+    def _on_failed(self, mid: str, player: LivePlayer, reason: str) -> None:
         if self._players.get(mid) is not player:
             return
         log.error("Live wallpaper on %s failed: %s", mid, reason)
         self._drop(mid)
-        if isinstance(player, MpvPlayer) and self._backend.live_strategy != "external":
+        if isinstance(player, MpvPlayer) and self._backend.live_strategy != LiveStrategy.EXTERNAL:
             # Retry this file with the built-in player before giving up.
             self._qt_only.add(player.item.path)
         else:

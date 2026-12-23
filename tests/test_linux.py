@@ -4,15 +4,10 @@ import pytest
 
 from wallcraft.config import FitMode
 from wallcraft.platform.linux import desktop
-from wallcraft.platform.linux.desktop import (
-    desktop_family,
-    read_theme,
-    session_type,
-    set_wallpaper,
-    theme_variant,
-    write_theme,
-)
+from wallcraft.platform.linux.desktop import desktop_family, session_type
 from wallcraft.platform.linux.system import battery_status
+from wallcraft.platform.linux.theme import read_theme, theme_variant, write_theme
+from wallcraft.platform.linux.wallpaper import set_wallpaper
 from wallcraft.platform.macos.pmset import parse_pmset
 
 
