@@ -3,7 +3,7 @@ name: Release
 # Push a tag like v0.1.6 to build on every platform and publish one GitHub release with:
 #   Windows  Wallcraft-<v>-Setup.exe, Wallcraft-<v>-portable.exe, Wallcraft-<v>-win64.zip
 #   Linux    Wallcraft-<v>-x86_64.AppImage, Wallcraft-<v>-linux-x86_64.tar.gz
-#   macOS    Wallcraft-<v>-macos-arm64.dmg, Wallcraft-<v>-macos-intel.dmg   (experimental)
+#   macOS    Wallcraft-<v>-macos-arm64.dmg   (Apple Silicon, experimental)
 #   SHA256SUMS.txt
 # macOS is experimental: if a Mac build fails, the release is still published without it.
 
@@ -129,13 +129,7 @@ jobs:
 
   macos:
     needs: version
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15        # Apple Silicon
-          - runner: macos-15-intel  # Intel
-    runs-on: ${{ matrix.runner }}
+    runs-on: macos-15  # Apple Silicon
     continue-on-error: true  # experimental platform: never block the release
     steps:
       - uses: actions/checkout@v7
@@ -157,7 +151,7 @@ jobs:
         run: scripts/build_macos.sh
       - uses: actions/upload-artifact@v7
         with:
-          name: release-macos-${{ matrix.runner }}
+          name: release-macos
           path: dist/*.dmg
           retention-days: 3
 

@@ -105,7 +105,6 @@ Download from the [latest release](../../releases/latest):
 | Linux | `Wallcraft-x.y.z-x86_64.AppImage` | Runs on most distributions. Make it executable, then double-click it. |
 | Linux | `Wallcraft-x.y.z-linux-x86_64.tar.gz` | Unpacked folder; run `Wallcraft/Wallcraft`. |
 | macOS | `Wallcraft-x.y.z-macos-arm64.dmg` | Apple Silicon Macs (M1 and later). |
-| macOS | `Wallcraft-x.y.z-macos-intel.dmg` | Intel Macs. |
 
 `SHA256SUMS.txt` in each release lets you check your download.
 

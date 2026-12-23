@@ -16,6 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Changed
 - Internal cleanup with no other change in behaviour: the engine, players, platform code and settings pages are
   split into smaller modules, and code that existed in several copies is now shared.
+- macOS downloads are for Apple Silicon only. On an Intel Mac, run Wallcraft from source.
 
 ## [0.1.6] - 2026-11-16
 
