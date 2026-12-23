@@ -26,6 +26,7 @@ classifiers = [
 ]
 dependencies = [
   "PySide6>=6.6,<7",
+  "certifi",
   "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",
   "pyobjc-framework-Quartz>=10; sys_platform == 'darwin'",
 ]

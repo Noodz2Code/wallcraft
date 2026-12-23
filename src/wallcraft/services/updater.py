@@ -31,6 +31,7 @@ class _CheckJob(QRunnable):
         try:
             self._signals.done.emit(fetch_latest(self._url), "", self._manual)
         except UpdateError as exc:
+            log.warning("Update check failed: %s (%r)", exc, exc.__cause__)
             self._signals.done.emit(None, str(exc), self._manual)
         except Exception as exc:  # noqa: BLE001 - never crash over an update check
             log.exception("Update check failed")
@@ -103,7 +104,6 @@ class UpdateChecker(QObject):
         self._store.save_later()
         if release is None:
             self.last_error = error
-            log.info("Update check failed: %s", error)
             self.failed.emit(error, manual)
             return
         self.last_error = ""

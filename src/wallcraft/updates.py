@@ -10,6 +10,7 @@ import json
 import os
 import platform
 import re
+import ssl
 import sys
 import urllib.error
 import urllib.request
@@ -109,13 +110,27 @@ class UpdateError(Exception):
     pass
 
 
+def tls_context() -> ssl.SSLContext:
+    """Trust the system's certificates plus the bundled Mozilla list.
+
+    The system's alone aren't enough: a packaged Python looks for them where they were on the build
+    machine, and Windows only installs many root certificates once one of its own programs needs them.
+    The system's still matter for networks that inspect traffic with their own certificate.
+    """
+    import certifi
+
+    context = ssl.create_default_context()
+    context.load_verify_locations(certifi.where())
+    return context
+
+
 def fetch_latest(url: str | None = None, timeout: float = TIMEOUT_S) -> Release:
     req = urllib.request.Request(url or api_url(), headers={
         "Accept": "application/vnd.github+json",
         "User-Agent": f"Wallcraft/{__version__}",
     })
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, timeout=timeout, context=tls_context()) as resp:
             data = json.load(resp)
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
@@ -123,7 +138,10 @@ def fetch_latest(url: str | None = None, timeout: float = TIMEOUT_S) -> Release:
         if exc.code == 403:
             raise UpdateError("GitHub is rate-limiting requests. Try again in a little while.") from exc
         raise UpdateError(f"GitHub returned an error ({exc.code}).") from exc
-    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+    except OSError as exc:  # includes URLError and timeouts
+        if isinstance(getattr(exc, "reason", exc), ssl.SSLCertVerificationError):
+            raise UpdateError("Couldn't verify GitHub's security certificate. Check that this computer's date and "
+                              "time are right, and whether antivirus or a proxy inspects web traffic.") from exc
         raise UpdateError("Couldn't reach GitHub. Check your internet connection.") from exc
     except ValueError as exc:
         raise UpdateError("GitHub sent a response Wallcraft couldn't read.") from exc

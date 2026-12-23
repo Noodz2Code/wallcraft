@@ -24,6 +24,13 @@ def check_bundle() -> int:
     if not {"jpeg", "png", "gif", "webp"} <= images:
         log.error("Smoke test: image format plugins missing")
         return 4
+    from .updates import tls_context
+
+    try:
+        tls_context()
+    except (ImportError, OSError):
+        log.exception("Smoke test: certificates for the update check are missing")
+        return 7
     if getattr(sys, "frozen", False) and sys.platform == "win32":
         return _check_mpv()
     return 0

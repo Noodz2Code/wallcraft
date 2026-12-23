@@ -1,7 +1,9 @@
 """Update checks: version logic, GitHub response parsing, and the Qt checker against a local fake API."""
 
 import json
+import ssl
 import threading
+import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
@@ -123,6 +125,21 @@ def test_fetch_errors_are_friendly(github):
     with pytest.raises(UpdateError, match="Couldn't reach GitHub"):
         fetch_latest(github.url, timeout=2)
 
+
+def test_certificates_are_available_without_the_systems(monkeypatch):
+    monkeypatch.setenv("SSL_CERT_FILE", "/nonexistent")
+    monkeypatch.setenv("SSL_CERT_DIR", "/nonexistent")
+    assert updates.tls_context().cert_store_stats()["x509_ca"] > 50
+
+
+def test_certificate_problem_is_not_reported_as_being_offline(monkeypatch):
+    def refuse(*_args, **_kwargs):
+        raise urllib.error.URLError(ssl.SSLCertVerificationError(1, "unable to get local issuer certificate"))
+
+    monkeypatch.setattr(updates.urllib.request, "urlopen", refuse)
+    with pytest.raises(UpdateError, match="certificate") as info:
+        fetch_latest()
+    assert "internet connection" not in str(info.value)
 
 @pytest.fixture
 def checker(qapp, wallcraft_home, github):

@@ -22,5 +22,10 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE"
 cp -R "$APP" "$STAGE/"
 ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "Wallcraft" -srcfolder "$STAGE" -ov -format UDZO "dist/Wallcraft-$VERSION-macos-$ARCH.dmg"
+# hdiutil sometimes fails with "Resource busy" on CI machines; a moment later it works.
+for attempt in 1 2 3 4 5; do
+    hdiutil create -volname "Wallcraft" -srcfolder "$STAGE" -ov -format UDZO "dist/Wallcraft-$VERSION-macos-$ARCH.dmg" && break
+    [ "$attempt" -lt 5 ] || exit 1
+    sleep 5
+done
 echo "Built dist/Wallcraft-$VERSION-macos-$ARCH.dmg"

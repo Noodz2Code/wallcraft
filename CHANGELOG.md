@@ -4,6 +4,14 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [0.1.8] - 2026-12-23
+
+### Fixed
+- The update check could say "Couldn't reach GitHub. Check your internet connection." on a computer that was
+  online, because it couldn't find the certificates needed to verify GitHub. Wallcraft now brings its own list,
+  names certificate problems as such, and writes the exact reason to the log.
+- The macOS disk image is built again if the first attempt fails; 0.1.7 was published without it.
+
 ## [0.1.7] - 2026-12-23
 
 ### Fixed
