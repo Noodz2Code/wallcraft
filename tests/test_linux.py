@@ -1,5 +1,7 @@
 """Linux backend logic, tested with a recording command runner (no desktop is touched)."""
 
+from pathlib import Path
+
 import pytest
 
 from wallcraft.config import FitMode
@@ -92,7 +94,8 @@ def test_xfce_all_monitors_includes_ones_not_configured_yet():
 def test_kde_uses_plasma_script():
     scripts = []
     set_wallpaper(FakeRunner(), "kde", "/w/a.jpg", FitMode.FILL, None, plasma_script=scripts.append)
-    assert 'd.writeConfig("Image", "file:///w/a.jpg")' in scripts[0]
+    uri = Path("/w/a.jpg").resolve().as_uri()  # has a drive letter when this runs on Windows
+    assert f'd.writeConfig("Image", "{uri}")' in scripts[0]
     assert 'd.writeConfig("FillMode", 2)' in scripts[0]
 
 

@@ -27,6 +27,8 @@ def test_reads_theme_monitors_and_state(qapp):
 def test_live_window_can_be_made_desktop_level(qapp):
     from PySide6.QtWidgets import QWidget
 
+    if qapp.platformName() != "cocoa":
+        pytest.skip("needs real macOS windows; winId() isn't an NSView on the offscreen platform")
     from wallcraft.platform.macos.backend import MacBackend
 
     b = MacBackend()
